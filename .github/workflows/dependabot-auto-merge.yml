@@ -1,0 +1,41 @@
+name: Dependabot auto-merge
+
+# Shared by the templecon repositories. A caller grants `contents: write` and
+# `pull-requests: write`, and calls this only for pull requests by Dependabot.
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read update metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+
+      # Major updates wait for a person. So do GitHub Actions updates, because
+      # GITHUB_TOKEN cannot merge changes to workflow files.
+      - name: Enable auto-merge for minor and patch updates
+        if: >-
+          steps.metadata.outputs.package-ecosystem != 'github_actions' &&
+          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          # Without required checks, `gh pr merge --auto` merges right away
+          # instead of waiting for CI.
+          required=$(gh api "repos/$REPO/rules/branches/$BASE" \
+            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length')
+          if [ "$required" -eq 0 ]; then
+            echo "::notice::No ruleset requires status checks on $BASE, so auto-merge stays off."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR_URL"
